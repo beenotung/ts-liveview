@@ -195,7 +195,7 @@ describe('writeNode', () => {
     test<Element>(
       'with [name=value] syntax in selector',
       [
-        'section#mainSection.highlight[data-id="12"',
+        'section#mainSection.highlight[data-id="12"]',
         { style: 'text-align: center' },
       ],
       /* html */ `<section id="mainSection" class="highlight" data-id="12" style="text-align: center"></section>`,
