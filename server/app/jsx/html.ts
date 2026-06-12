@@ -224,41 +224,30 @@ function writeNodeList(
   nodeList.forEach(node => writeNode(stream, node, context))
 }
 
-const tagNameRegex = /([\w-]+)/
-const idRegex = /#([\w-]+)/
-const attrListRegex = /\[(.*?)\]/g
-const classListRegex = /\.([\w-]+)/g
-
 function writeElement(
   stream: HTMLStream,
   [selector, attrs, children]: Element,
   context: Context,
 ): void {
-  let tagNameMatch = selector.match(tagNameRegex)
-  if (!tagNameMatch) {
-    throw new TypeError('failed to parse tag name, selector: ' + selector)
-  }
-  let tagName: string = tagNameMatch[1]
+  let [tagName, rawAttrs, classList] = parseSelector(selector)
   let html = `<${tagName}`
-  let idMatch = selector.match(idRegex)
-  if (idMatch) {
-    selector = selector.replace(idMatch[0], '')
-    html += ` id="${idMatch[1]}"`
+  for (let attr of rawAttrs) {
+    html += ` ${attr}`
   }
-  for (let attrMatch of selector.matchAll(attrListRegex)) {
-    selector = selector.replace(attrMatch[0], '')
-    html += ` ${attrMatch[1]}`
-  }
-  let classList: string[] = []
-  for (let classMatch of selector.matchAll(classListRegex)) {
-    classList.push(classMatch[1])
+  if (attrs && attrs.class) {
+    let value = evalLocale(attrs.class, context)
+    if (value) {
+      classList.push(value as string)
+    }
   }
   if (classList.length > 0) {
-    html += ` class="${classList.join(' ')}"`
+    let value = escapeHTMLAttributeValue(classList.join(' '))
+    html += ` class=${value}`
   }
   // TODO support [name=value] syntax in selector
   if (attrs) {
     Object.entries(attrs).forEach(([name, value]) => {
+      if (name === 'class') return
       value = evalLocale(value, context)
       if (value === undefined || value === null || value === false) return
       if (value === '' || value === true) {
@@ -295,6 +284,76 @@ function writeElement(
   } finally {
     stream.write(`</${tagName}>`)
   }
+}
+
+/** e.g. `section#main.highlight.today[data-id="12"]` -> <section id="main" class="highlight today" data-id="12"> */
+export function parseSelector(selector: string) {
+  let tagName: string
+  let attrs: string[] = []
+  let classList: string[] = []
+
+  // tagName
+  let match = selector.match(/^[a-zA-Z-_0-9]+/)
+  if (match) {
+    tagName = match[0]
+    selector = selector.slice(tagName.length)
+  } else {
+    tagName = 'div'
+  }
+
+  while (selector.length > 0) {
+    // id
+    match = selector.match(/^#([a-zA-Z-_0-9]+)/)
+    if (match) {
+      let value = match[1]
+      attrs.push(`id="${value}"`)
+      selector = selector.slice(value.length + 1)
+      continue
+    }
+
+    // class
+    match = selector.match(/^\.([a-zA-Z-_0-9]+)/)
+    if (match) {
+      let value = match[1]
+      classList.push(value)
+      selector = selector.slice(value.length + 1)
+      continue
+    }
+
+    // attribute with value: [name="v"], [name='v'], [name=v]
+    match = selector.match(/^\[([\w-]+)=(?:"([^"]*)"|'([^']*)'|([^\s"'\]]+))\]/)
+    if (match) {
+      let [, name, doubleQuoted, singleQuoted, unquoted] = match
+      if (doubleQuoted !== undefined) {
+        attrs.push(`${name}="${escapeAttrValue(doubleQuoted)}"`)
+      } else if (singleQuoted !== undefined) {
+        attrs.push(`${name}='${escapeAttrValue(singleQuoted)}'`)
+      } else {
+        attrs.push(`${name}="${escapeAttrValue(unquoted)}"`)
+      }
+      selector = selector.slice(match[0].length)
+      continue
+    }
+
+    // boolean attribute: [disabled]
+    match = selector.match(/^\[([\w-]+)\]/)
+    if (match) {
+      attrs.push(match[1])
+      selector = selector.slice(match[0].length)
+      continue
+    }
+
+    throw new TypeError(`Invalid selector part: ${selector}`)
+  }
+
+  return [tagName, attrs, classList] as const
+}
+
+function escapeAttrValue(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
 }
 
 export function flagsToClassName(flags: Record<string, boolean>): string {
