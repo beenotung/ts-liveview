@@ -31,6 +31,7 @@ export let config = {
   layout_type: LayoutType.navbar,
   default_timezone: 'Asia/Hong_Kong',
   default_locale: 'en-US',
+  remind_fragment_expression: true,
 }
 
 const titleSuffix = ' | ' + config.site_name

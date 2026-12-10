@@ -15,6 +15,7 @@ import { Flush } from '../components/flush.js'
 import { renderError, renderErrorNode, showError } from '../components/error.js'
 import { EarlyTerminate, ErrorNode, MessageException } from '../../exception.js'
 import { evalLocale } from '../components/locale.js'
+import { config } from '../../config.js'
 
 const log = debug('html.ts')
 log.enabled = true
@@ -183,6 +184,21 @@ export function writeNode(
   // We try to resolve it in best-effort, in case the developer or ai agent don't know it should be wrapped in a tuple as Fragment.
   // @ts-expect-error
   node satisfies NodeList
+  if (config.remind_fragment_expression) {
+    writeError(
+      stream,
+      new SyntaxError(
+        `NodeList (with ${node.length} items) should be inside Component/Element/Fragment expression. ` +
+          `Fix: wrap it as {[array.map(fn)]} or use mapArray(). ` +
+          `(url: ${
+            context.type === 'static'
+              ? 'static route'
+              : (context.url ?? 'unknown route')
+          }) `,
+      ),
+      context,
+    )
+  }
   return writeNodeList(stream, node as NodeList, context)
 }
 

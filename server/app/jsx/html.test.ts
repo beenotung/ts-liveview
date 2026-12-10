@@ -11,6 +11,7 @@ import { getContextLanguage, Context } from '../context.js'
 import { writeNode } from './html.js'
 import { expect } from 'chai'
 import { mapArray } from '../components/fragment.js'
+import { config } from '../../config.js'
 
 describe('writeNode', () => {
   let context!: Context
@@ -25,6 +26,13 @@ describe('writeNode', () => {
       },
       flush() {},
     }
+  })
+
+  before(() => {
+    config.remind_fragment_expression = false
+  })
+  after(() => {
+    config.remind_fragment_expression = true
   })
 
   function test<T extends Node>(
