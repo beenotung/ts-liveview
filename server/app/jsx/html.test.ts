@@ -264,6 +264,94 @@ describe('writeNode', () => {
       arrayMap: '1234',
     })
 
+    testArray('3-elements string array', ['div', 'input', 'button'], {
+      mapArray: 'div' + 'input' + 'button',
+      // array[1] is a string, so it is neither Element nor JSXFragment
+      arrayMap: 'div' + 'input' + 'button',
+    })
+
+    // Arity boundaries of the dispatch. Each expression type is matched by array
+    // length, and the out-of-range forms fall through to the NodeList branch.
+    // A single expression is a tuple, so testArray() does not apply here: its
+    // mapArray() variant would wrap the tuple as a list of its own items.
+    describe('arity boundary', () => {
+      test<JSXFragment>(
+        'JSXFragment in range (length 3)',
+        [undefined, null, [1, 2]],
+        '12',
+      )
+
+      // NOTE: current behaviour - length 4 cannot be a JSXFragment, so it silently
+      // degrades to a NodeList instead of throwing
+      let longFragment = [undefined, null, [1, 2], 3] as unknown as Node
+      test('JSXFragment out of range (length 4)', longFragment, '123')
+
+      test<Element>(
+        'Element in range (length 3)',
+        ['div', {}, [1]],
+        `<div>1</div>`,
+      )
+
+      // NOTE: length 4 cannot be an Element, so the selector is emitted as text
+      // before the attrs object throws as an unexpected node type
+      let longElement = ['div', {}, [1], 2] as unknown as Node
+      it('Element out of range (length 4) should throw', () => {
+        expect(() => writeNode(stream, longElement, context)).to.throw(
+          TypeError,
+          'unexpected node type',
+        )
+      })
+
+      function Component_children_count(attrs: { children?: Node[] }): Node {
+        return ['div', {}, ['x' + (attrs.children?.length ?? 0)]]
+      }
+
+      test<Component>(
+        'Component in range (length 1)',
+        [Component_children_count],
+        `<div>x0</div>`,
+      )
+
+      test<Component>(
+        'Component in range (length 3, children passed as attrs)',
+        [Component_children_count, {}, [1]],
+        `<div>x1</div>`,
+      )
+
+      // NOTE: current behaviour - non-array children are not rendered as text, the
+      // throw from writeNodeList is caught by writeElement and shown as an error box
+      it('Element with non-array children should render an inline error', () => {
+        let log = console.error
+        console.error = () => {}
+        try {
+          // @ts-expect-error children must be an array
+          writeNode(stream, ['div', {}, 1], context)
+        } finally {
+          console.error = log
+        }
+        expect(minifyHTML(output)).to.equal(
+          '<div><p class="error">TypeError: nodeList.forEach is not a function</p></div>',
+        )
+      })
+    })
+
+    testArray(
+      '1-element tag name array (conflict with Element)',
+      ['textarea'],
+      {
+        // Fragment children are text, so the tag name is rendered as text
+        mapArray: 'textarea',
+        // same conflict as ['apple'], with a tag name that really exists
+        arrayMap: '<textarea></textarea>',
+      },
+    )
+
+    testArray('tag name with string in attrs position', ['textarea', 'apple'], {
+      // attrs must be {} or undefined, so both items are rendered as text
+      mapArray: 'textarea' + 'apple',
+      arrayMap: 'textarea' + 'apple',
+    })
+
     describe('mixed array type', () => {
       testArray(
         'attrs cannot be null - distinguish with Element',
@@ -287,6 +375,12 @@ describe('writeNode', () => {
         },
       )
 
+      testArray('attrs cannot be a number', ['apple', 1], {
+        // attrs must be {} or undefined, so both items are rendered as text
+        mapArray: 'apple' + 1,
+        arrayMap: 'apple' + 1,
+      })
+
       // mapArray should not return {} object
       let element_with_attr = ['pine', { class: 'fruit' }] satisfies Element
       // @ts-expect-error
@@ -300,6 +394,47 @@ describe('writeNode', () => {
       ] satisfies Element
       // @ts-expect-error
       mapArray(element_without_attr, item => item)
+    })
+
+    // The shapes the fallback exists for: an array.map() result passed straight
+    // into a node slot. JSX is not available in .ts, so the items below are
+    // written as the tuples that <p>{i}</p> and <>{i}</> compile to.
+    describe('unwrapped .map() output', () => {
+      testArray(
+        'element children',
+        [1, 2, 3, 4, 5].map(i => ['p', {}, [i]] satisfies Element),
+        {
+          mapArray: '<p>1</p><p>2</p><p>3</p><p>4</p><p>5</p>',
+          arrayMap: '<p>1</p><p>2</p><p>3</p><p>4</p><p>5</p>',
+        },
+      )
+
+      testArray(
+        'fragment children',
+        [1, 2, 3, 4, 5].map(i => [undefined, null, [i]] satisfies JSXFragment),
+        {
+          mapArray: '12345',
+          arrayMap: '12345',
+        },
+      )
+
+      testArray(
+        'string children',
+        [1, 2, 3, 4, 5].map(i => `${i}`),
+        {
+          mapArray: '12345',
+          arrayMap: '12345',
+        },
+      )
+
+      testArray(
+        'number children',
+        [1, 2, 3, 4, 5].map(i => i),
+        {
+          mapArray: '12345',
+          arrayMap: '12345',
+        },
+      )
     })
   })
 
