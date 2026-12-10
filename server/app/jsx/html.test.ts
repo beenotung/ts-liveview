@@ -11,6 +11,7 @@ import { getContextLanguage, Context } from '../context.js'
 import { writeNode, parseSelector } from './html.js'
 import { expect } from 'chai'
 import { mapArray } from '../components/fragment.js'
+import { Locale } from '../components/locale.js'
 import { config } from '../../config.js'
 
 describe('writeNode', () => {
@@ -215,6 +216,31 @@ describe('writeNode', () => {
       'with boolean attr and quote inside attr value in selector',
       ["input[disabled][title='a\"b']"],
       /* html */ `<input disabled title='a"b'>`,
+    )
+
+    // NOTE: [Locale, variants] must be resolved, not stringified
+    let localeClass = [
+      'div',
+      { class: [Locale, { en: 'x', zh_hk: 'x', zh_cn: 'x' }] },
+      ['x'],
+    ] as unknown as Element
+    test<Element>(
+      'with Locale in attrs class',
+      localeClass,
+      /* html */ `<div class="x">x</div>`,
+    )
+
+    test<Element>(
+      'with quote inside attrs class',
+      ['div', { class: 'a"b' }],
+      /* html */ `<div class="a&quot;b"></div>`,
+    )
+
+    // NOTE: the selector's classes come first, then the attrs class is appended
+    test<Element>(
+      'with selector class and attrs class',
+      ['div.a', { class: 'b' }, ['x']],
+      /* html */ `<div class="a b">x</div>`,
     )
 
     // One case is enough: writeElement calls parseSelector outside its try/catch,
