@@ -8,7 +8,7 @@ import type {
 } from './types'
 import type { HTMLStream } from './stream'
 import { getContextLanguage, Context } from '../context.js'
-import { writeNode } from './html.js'
+import { writeNode, parseSelector } from './html.js'
 import { expect } from 'chai'
 import { mapArray } from '../components/fragment.js'
 import { config } from '../../config.js'
@@ -200,15 +200,51 @@ describe('writeNode', () => {
       /* html */ `<h1 class="article-title"></h1>`,
     )
 
+    // the class list follows the selector's #id/[name=value] segments, unless the
+    // attrs object has its own class, in which case the two are merged into it
     test<Element>(
       'with [name=value] syntax in selector',
       [
         'section#mainSection.highlight[data-id="12"]',
         { style: 'text-align: center' },
       ],
-      /* html */ `<section id="mainSection" class="highlight" data-id="12" style="text-align: center"></section>`,
-      'skip',
+      /* html */ `<section id="mainSection" data-id="12" class="highlight" style="text-align: center"></section>`,
     )
+
+    test<Element>(
+      'with boolean attr and quote inside attr value in selector',
+      ["input[disabled][title='a\"b']"],
+      /* html */ `<input disabled title='a"b'>`,
+    )
+
+    // One case is enough: writeElement calls parseSelector outside its try/catch,
+    // so the parser's TypeError propagates instead of becoming an error box.
+    let malformedSelector = 'div[data-id="12"'
+    it(`should throw on malformed selector ${malformedSelector}`, () => {
+      expect(() =>
+        writeNode(stream, [malformedSelector] as Element, context),
+      ).to.throw(TypeError)
+    })
+
+    // NOTE: this pins intended behaviour and currently FAILS: writeElement does
+    // `attrs.class += ' ' + classList.join(' ')`, mutating the input node, so the
+    // second render emits class="b a a" instead of class="b a".
+    it('should render the same node twice identically', () => {
+      let node: Element = ['div.a', { class: 'b' }, ['x']]
+      let outputs: string[] = []
+      for (let i = 0; i < 2; i++) {
+        let renderOutput = ''
+        let renderStream: HTMLStream = {
+          write(chunk) {
+            renderOutput += chunk
+          },
+          flush() {},
+        }
+        writeNode(renderStream, node, context)
+        outputs.push(renderOutput)
+      }
+      expect(outputs[1]).to.equal(outputs[0])
+    })
   })
 
   describe('NodeList (fallback)', () => {
@@ -467,6 +503,70 @@ describe('writeNode', () => {
 
     testError('custom class object', new Animal(), 'object Animal')
     testError('custom class object with inheritance', new Cat(), 'object Cat')
+  })
+})
+
+describe('parseSelector', () => {
+  type Expected = [tagName: string, attrs: string[], classList: string[]]
+
+  // Attrs are compared sorted: HTML attribute order is not semantic, so a
+  // harmless change of push order must not turn this table red. The emitted
+  // order is pinned by the render-level cases in describe('Element').
+  let cases: [selector: string, expected: Expected][] = [
+    ['div', ['div', [], []]],
+    ['div#main', ['div', ['id="main"'], []]],
+    ['div.highlight', ['div', [], ['highlight']]],
+    ['div#main.bold.wide', ['div', ['id="main"'], ['bold', 'wide']]],
+    ['div[data-id="12"]', ['div', ['data-id="12"'], []]],
+    // the source quote style survives verbatim: the parser escapes for the quote
+    // style it emits, not for both
+    [`div[data-y='2']`, ['div', [`data-y='2'`], []]],
+    [`div[title='a"b']`, ['div', [`title='a"b'`], []]],
+    // unquoted value normalises to double quotes
+    ['div[data-x=12]', ['div', ['data-x="12"'], []]],
+    ['div[data-x=""]', ['div', ['data-x=""'], []]],
+    ['div[data-x="a]b"]', ['div', ['data-x="a]b"'], []]],
+    [
+      'a[href="#top"][data-x="a.b"]',
+      ['a', ['href="#top"', 'data-x="a.b"'], []],
+    ],
+    [
+      'section#mainSection.highlight[data-id="12"]',
+      ['section', ['id="mainSection"', 'data-id="12"'], ['highlight']],
+    ],
+    // no tag name -> defaults to div, same as a bare `#id` or `.class` in this DSL
+    ['#only', ['div', ['id="only"'], []]],
+    ['.btn', ['div', [], ['btn']]],
+    ['input[disabled]', ['input', ['disabled'], []]],
+    // segments are final HTML, so the parser, not writeElement, must escape
+    ['div[title="a&b"]', ['div', ['title="a&amp;b"'], []]],
+  ]
+  for (let [selector, expected] of cases) {
+    let [expectedTagName, expectedAttrs, expectedClassList] = expected
+    it(`should parse ${selector}`, () => {
+      let [tagName, attrs, classList] = parseSelector(selector)
+      expect(tagName).to.equal(expectedTagName)
+      expect([...attrs].sort()).to.deep.equal([...expectedAttrs].sort())
+      expect(classList).to.deep.equal(expectedClassList)
+    })
+  }
+
+  describe('malformed selector', () => {
+    let cases = [
+      'div[data-id="12"',
+      'div[data-x=]',
+      'div[=1]',
+      'div>span',
+      'div #main',
+      'div]',
+      'div[data-x="1" bad]',
+    ]
+    for (let selector of cases) {
+      // only the error class is pinned; the message is free to change
+      it(`should throw on ${selector}`, () => {
+        expect(() => parseSelector(selector)).to.throw(TypeError)
+      })
+    }
   })
 })
 
